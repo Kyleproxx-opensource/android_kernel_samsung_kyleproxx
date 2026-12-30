@@ -119,7 +119,8 @@ static void mm_fmwk_job_scheduler(struct work_struct *work)
 
 	is_hw_busy = hw_ifc->mm_get_status(hw_ifc->mm_device_id);
 	if (!is_hw_busy) {
-		if (job_list_elem->job.size) {
+		if (job_list_elem->job.size && job_list_elem->job.status \
+				!= MM_JOB_STATUS_TIMED_OUT) {
 
 			if (job_list_elem->job.status == MM_JOB_STATUS_READY)
 				clean_cnt++;
@@ -152,8 +153,10 @@ static void mm_fmwk_job_scheduler(struct work_struct *work)
 				}
 			else {
 				core_dev->mm_core_idle = true;
-				job_list_elem->job.status \
-				= MM_JOB_STATUS_SUCCESS;
+				if (job_list_elem->job.status \
+					!= MM_JOB_STATUS_TIMED_OUT)
+					job_list_elem->job.status \
+					= MM_JOB_STATUS_SUCCESS;
 				mm_common_job_completion(\
 					job_list_elem, core_dev);
 				SCHEDULER_WORK(core_dev, \
@@ -161,8 +164,10 @@ static void mm_fmwk_job_scheduler(struct work_struct *work)
 				}
 			}
 		else {
-			job_list_elem->job.status \
-				= MM_JOB_STATUS_SUCCESS;
+			if (job_list_elem->job.status \
+				!= MM_JOB_STATUS_TIMED_OUT)
+				job_list_elem->job.status \
+					= MM_JOB_STATUS_SUCCESS;
 			mm_common_job_completion(\
 				job_list_elem, core_dev);
 			SCHEDULER_WORK(core_dev, \

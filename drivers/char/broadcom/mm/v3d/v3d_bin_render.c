@@ -214,6 +214,8 @@ static int v3d_bin_render_abort(void *device_id, mm_job_post_t *job)
 	v3d_write(id, V3D_CT1CS_OFFSET, 0x8000);
 
 	v3d_bin_render_reset(id);
+	/* the owner gets to know that its job was not finished */
+	job->status = MM_JOB_STATUS_TIMED_OUT;
 	return 0;
 }
 
@@ -368,6 +370,8 @@ mm_job_status_e v3d_bin_render_start_job(void *device_id,
 				v3d_read(id, V3D_BPOA_OFFSET),
 				v3d_read(id, V3D_BPOS_OFFSET),
 				v3d_read(id, V3D_PCS_OFFSET));
+				job->status = MM_JOB_STATUS_TIMED_OUT;
+				return MM_JOB_STATUS_ERROR;
 				}
 			job->status = MM_JOB_STATUS_SUCCESS;
 			return MM_JOB_STATUS_SUCCESS;
