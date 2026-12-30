@@ -127,6 +127,9 @@ static ssize_t firmware_update_status(struct device *dev, struct device_attribut
 static ssize_t menu_sensitivity_show(struct device *dev, struct device_attribute *attr, char *buf);
 static ssize_t back_sensitivity_show(struct device *dev, struct device_attribute *attr, char *buf);
 static ssize_t touchkey_threshold_show(struct device *dev,  struct device_attribute *attr, char *buf);
+static ssize_t keypad_enable_show(struct device *dev, struct device_attribute *attr, char *buf);
+static ssize_t keypad_enable_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count);
 
 static DEVICE_ATTR(tsp_firm_version_phone, S_IRUGO | S_IWUSR | S_IWOTH | S_IXOTH, phone_firmware_show, NULL);
 static DEVICE_ATTR(tsp_firm_version_panel, S_IRUGO | S_IWUSR | S_IWOTH | S_IXOTH, part_firmware_show, NULL);
@@ -137,6 +140,10 @@ static DEVICE_ATTR(tsp_firm_update_status, S_IRUGO | S_IWUSR | S_IWGRP | S_IXOTH
 static DEVICE_ATTR(touchkey_menu, S_IRUGO | S_IWUSR | S_IWGRP | S_IXOTH, menu_sensitivity_show, NULL);
 static DEVICE_ATTR(touchkey_back, S_IRUGO | S_IWUSR | S_IWGRP | S_IXOTH, back_sensitivity_show, NULL);
 static DEVICE_ATTR(touchkey_threshold, S_IRUGO | S_IWUSR | S_IWGRP | S_IXOTH, touchkey_threshold_show, NULL);
+static DEVICE_ATTR(keypad_enable, S_IRUGO | S_IWUSR | S_IWGRP, keypad_enable_show, keypad_enable_store);
+
+/* the keys below the screen can be off while Android shows its own */
+static bool ist30xx_keypad_enabled = true;
 
 static void fw_update(void *device_data);
 static void get_fw_ver_bin(void *device_data);
@@ -860,6 +867,30 @@ static ssize_t touchkey_threshold_show(struct device *dev,  struct device_attrib
 
     return snprintf(buf, sizeof(int), "%d\n", threshold);
 }
+
+static ssize_t keypad_enable_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "%d\n", ist30xx_keypad_enabled);
+}
+
+static ssize_t keypad_enable_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	unsigned int value;
+	int i;
+
+	if (kstrtouint(buf, 0, &value))
+		return -EINVAL;
+	ist30xx_keypad_enabled = value != 0;
+	if (!value && ts_data && ts_data->input_dev) {
+		/* a key that is down now would never go up */
+		for (i = 1; i < ARRAY_SIZE(ist30xx_key_code); i++)
+			input_report_key(ts_data->input_dev, ist30xx_key_code[i], 0);
+		input_sync(ts_data->input_dev);
+	}
+	return count;
+}
+
 static ssize_t firmware_update(struct device *dev, struct device_attribute *attr, char *buf)
 {
     bool ret;
@@ -1400,7 +1431,8 @@ static void report_input_data(struct ist30xx_data *data, int finger_counts, int 
 		tsp_debug("key(%08x) id: %d, press: %d, sensitivity: %d\n",
 			  fingers[i].full_field, key_id, key_press, fingers[i].bit_field.y);
 
-		input_report_key(data->input_dev, ist30xx_key_code[key_id], key_press);
+		if (ist30xx_keypad_enabled)
+			input_report_key(data->input_dev, ist30xx_key_code[key_id], key_press);
 
 		data->prev_keys[key_id - 1] = fingers[i];
 
@@ -2183,6 +2215,8 @@ static int __devinit ist30xx_probe(struct i2c_client *		client,
 		pr_err("Failed to create device file(%s)!\n", dev_attr_touchkey_back.attr.name);
 	if (device_create_file(sec_touchkey, &dev_attr_touchkey_threshold) < 0)
 		pr_err("Failed to create device file(%s)!\n", dev_attr_touchkey_threshold.attr.name);
+	if (device_create_file(sec_touchkey, &dev_attr_keypad_enable) < 0)
+		pr_err("Failed to create device file(%s)!\n", dev_attr_keypad_enable.attr.name);
 
 	touch_dev = kzalloc(sizeof(struct ist30xx_data), GFP_KERNEL);
 	if (!touch_dev) {
