@@ -9,6 +9,7 @@ What Android 8.1 needed on top of `cm-14.1`:
   - binder for `hwbinder` and `vndbinder`, with the 64 bit interface
   - ambient capabilities
   - network rules and sockets that know the app (UID)
+  - a newer sdcardfs with its own rights for each mount, for the shared storage
   - FunctionFS in the Android USB driver, for adb
   - `androidboot.mode=charger` when the phone only charges
 
