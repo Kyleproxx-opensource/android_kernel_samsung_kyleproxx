@@ -213,7 +213,7 @@ static void cmd_force_sleep(const char *p)
 #endif
 	kona_pm_reg_pm_enter_handler(&hawaii_force_sleep);
 
-	request_suspend_state(PM_SUSPEND_MEM);
+	pm_suspend(PM_SUSPEND_MEM);
 }
 
 #ifdef CONFIG_A9_DORMANT_MODE
