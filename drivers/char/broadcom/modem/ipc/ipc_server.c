@@ -216,6 +216,8 @@ void ipcs_intr_tasklet_handler(unsigned long data)
 
 	if (IpcCPCrashCheck()) {
 		cp_crashed = 1;
+		/* until the reset of the modem is complete */
+		wake_lock(&ipc_wake_lock);
 
 		spin_lock_bh(&cp_state_notifier_lock);
 		raw_notifier_call_chain(&cp_state_notifier_list, IPC_CPSTATE_CRASHED, NULL);
@@ -226,7 +228,6 @@ void ipcs_intr_tasklet_handler(unsigned long data)
 		IPC_ProcessEvents();
 	} else {
 		IPC_ProcessEvents();
-		wake_unlock(&ipc_wake_lock);
 	}
 }
 
@@ -245,7 +246,10 @@ static irqreturn_t ipcs_interrupt(int irq, void *dev_id)
 
 	IPC_UpdateIrqStats();
 
-	wake_lock(&ipc_wake_lock);
+	/*
+	 * No wake lock: the modem interrupts all the time, which would stop
+	 * every suspend. Messages for user space have their own ones.
+	 */
 	tasklet_schedule(&g_ipc_info.intr_tasklet);
 
 	return IRQ_HANDLED;

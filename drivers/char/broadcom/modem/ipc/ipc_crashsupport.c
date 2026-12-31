@@ -403,7 +403,7 @@ void HandleCPResetStart(void)
 	/* SmLocalControl.SmControl->CrashCode = IPC_AP_ACK_CP_RESET_START;*/
 
 	/* exit low power mode:
-	 * ipc_wake_lock acquired on IPC interrupt that triggered this
+	 * ipc_wake_lock acquired in the IPC tasklet that triggered this
 	 * crash handler, and is not released until CP reset is complete
 	 */
 
