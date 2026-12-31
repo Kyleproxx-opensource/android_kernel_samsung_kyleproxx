@@ -27,9 +27,6 @@
 #include <mach/pwr_mgr.h>
 #include <linux/spinlock.h>
 #include <plat/pwr_mgr.h>
-#ifdef CONFIG_HAS_WAKELOCK
-#include <linux/wakelock.h>
-#endif
 #ifdef CONFIG_DEBUG_FS
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
@@ -56,10 +53,6 @@ static struct platform_device bcmpmu59xxx_pdev = {
 	.id = -1,
 	.dev.platform_data = NULL,
 };
-
-#ifdef CONFIG_HAS_WAKELOCK
-static DEFINE_SPINLOCK(wl_lock);
-#endif
 
 static u32 *i2c_log_buf_v;
 static u32 *i2c_log_buf_p;
@@ -98,36 +91,12 @@ static void bcmpmu_i2c_log(u32 *buf_v, char rdwr, u8 slave, u8 reg, u8 val)
 
 static inline void bcmpmu_i2c_lock(struct bcmpmu59xxx *bcmpmu)
 {
-	/**
-	 * This mechanism creates a problem in 3.10 kernel
-	 * during suspend (dpm sees this a active wakeup source)
-	 * Disable this for time being
-	 */
-#ifdef CONFIG_HAS_WAKELOCK
-	/*Any thread can lock/unlock a wake lock.
-	   Since PMU I2C APIs can be invoked from mutiple threads,
-	   ref counting is added to manage PMU I2C wake lock.
-	   I2C wake lock will the aquired by the first threading entering
-	   I2C read/write function and the wake lock will be released
-	   only by the last thread returning from the read/write function. */
-	spin_lock(&wl_lock);
-	if (bcmpmu->pmu_bus->ref_count++ == 0)
-		wake_lock(&bcmpmu->pmu_bus->i2c_lock);
-	spin_unlock(&wl_lock);
-#endif
 	mutex_lock(&bcmpmu->pmu_bus->i2c_mutex);
 }
 
 static inline void bcmpmu_i2c_unlock(struct bcmpmu59xxx *bcmpmu)
 {
 	mutex_unlock(&bcmpmu->pmu_bus->i2c_mutex);
-#ifdef CONFIG_HAS_WAKELOCK
-	spin_lock(&wl_lock);
-	BUG_ON(bcmpmu->pmu_bus->ref_count == 0);
-	if (--bcmpmu->pmu_bus->ref_count == 0)
-		wake_unlock(&bcmpmu->pmu_bus->i2c_lock);
-	spin_unlock(&wl_lock);
-#endif
 }
 
 #if defined(CONFIG_MFD_BCM_PWRMGR_SW_SEQUENCER)
@@ -477,11 +446,6 @@ static int __devinit bcmpmu59xxx_i2c_probe(struct i2c_client *i2c,
 	pr_pmui2c(INIT, "%s: i2c log buff phy_addr %p virt_addr %p\n",
 			__func__, i2c_log_buf_p, i2c_log_buf_v);
 
-#ifdef CONFIG_HAS_WAKELOCK
-	wake_lock_init(&ic_bus->i2c_lock, WAKE_LOCK_SUSPEND,
-		"bcmpmu_i2c");
-	ic_bus->ref_count = 0;
-#endif
 	bcmpmu->pmu_bus->i2c = i2c;
 	i2c_set_clientdata(i2c, bcmpmu);
 	bcmpmu->dev = &bcmpmu->pmu_bus->i2c->dev;
@@ -543,10 +507,33 @@ static const struct i2c_device_id bcmpmu59xxx_i2c_id[] = {
 };
 
 MODULE_DEVICE_TABLE(i2c, bcmpmu59xxx_i2c_id);
+
+#ifdef CONFIG_PM_SLEEP
+/*
+ * The drivers use the PMU while they suspend, so its transfers must not count
+ * as wakeup events. Only one that still runs at the end stops the suspend.
+ */
+static int bcmpmu59xxx_i2c_suspend_noirq(struct device *dev)
+{
+	struct bcmpmu59xxx *bcmpmu = dev_get_drvdata(dev);
+
+	return bcmpmu && mutex_is_locked(&bcmpmu->pmu_bus->i2c_mutex) ?
+		-EAGAIN : 0;
+}
+
+static const struct dev_pm_ops bcmpmu59xxx_i2c_pm_ops = {
+	.suspend_noirq = bcmpmu59xxx_i2c_suspend_noirq,
+};
+#define BCMPMU59XXX_I2C_PM_OPS	(&bcmpmu59xxx_i2c_pm_ops)
+#else
+#define BCMPMU59XXX_I2C_PM_OPS	NULL
+#endif
+
 static struct i2c_driver __refdata bcmpmu59xxx_i2c_driver = {
 	.driver = {
 		   .name = "bcmpmu59xxx_i2c",
 		   .owner = THIS_MODULE,
+		   .pm = BCMPMU59XXX_I2C_PM_OPS,
 		   },
 	.probe = bcmpmu59xxx_i2c_probe,
 	.remove = bcmpmu59xxx_i2c_remove,
