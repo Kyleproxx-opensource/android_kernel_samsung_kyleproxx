@@ -63,6 +63,7 @@
 #include <linux/i2c/tango_ts.h>
 #include <linux/i2c/melfas_ts.h>
 #include <asm/mach/arch.h>
+#include <asm/setup.h>
 #include <asm/mach-types.h>
 #include <asm/mach/map.h>
 #include <asm/hardware/gic.h>
@@ -2448,6 +2449,19 @@ static int __init hawaii_add_lateinit_devices(void)
 
 late_initcall(hawaii_add_lateinit_devices);
 
+/*
+ * The boot loader says lpcharge=1 when the phone only starts to charge.
+ * Android 8 looks for androidboot.mode=charger. This is called after the kernel
+ * took its own parameters, so only user space sees the addition.
+ */
+static void __init hawaii_charger_mode(void)
+{
+	if (strstr(boot_command_line, "lpcharge=1") &&
+	    !strstr(boot_command_line, "androidboot.mode="))
+		strlcat(boot_command_line, " androidboot.mode=charger",
+			COMMAND_LINE_SIZE);
+}
+
 MACHINE_START(HAWAII, "hawaii_ss_kyleprods")
 	.atag_offset = 0x100,
 	.map_io = hawaii_map_io,
@@ -2461,4 +2475,5 @@ MACHINE_START(HAWAII, "hawaii_ss_kyleprods")
 	.reserve = hawaii_reserve,
 #endif
 	.restart = hawaii_restart,
+	.init_early = hawaii_charger_mode,
 MACHINE_END
