@@ -313,9 +313,8 @@ static int enter_state(suspend_state_t state)
 		return -EBUSY;
 
 	printk(KERN_INFO "PM: Syncing filesystems ... ");
-	/* sys_sync(); */
-	suspend_sys_sync_queue();
-	printk(KERN_INFO "scheduled.\n");
+	sys_sync();
+	printk("done.\n");
 
 	pr_debug("PM: Preparing system for %s sleep\n", pm_states[state]);
 	error = suspend_prepare();

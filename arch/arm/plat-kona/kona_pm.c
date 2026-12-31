@@ -104,7 +104,6 @@ static int __kona_pm_enter_idle(struct cpuidle_device *dev,
 				      struct cpuidle_driver *drv, int index)
 {
 	int mach_ret = -1;
-	int safe_state = drv->safe_state_index;
 	struct kona_idle_state *kona_state =
 			cpuidle_get_statedata(&dev->states_usage[index]);
 
@@ -113,11 +112,6 @@ static int __kona_pm_enter_idle(struct cpuidle_device *dev,
 #endif
 	if (pm_prms.idle_en) {
 
-#ifdef CONFIG_HAS_WAKELOCK
-		if (has_wake_lock(WAKE_LOCK_IDLE))
-			kona_state = cpuidle_get_statedata
-					(&dev->states_usage[safe_state]);
-#endif
 		BUG_ON(kona_state == NULL);
 		local_irq_disable();
 		local_fiq_disable();
@@ -215,14 +209,6 @@ __weak int kona_mach_pm_enter(suspend_state_t state)
 	switch (state) {
 	case PM_SUSPEND_STANDBY:
 	case PM_SUSPEND_MEM:
-#ifdef CONFIG_HAS_WAKELOCK
-		/*Don't enter WFI if any wake lock is active
-		   Added to take care of wake locks that gets activiated
-		   just before interrupts are disabled during suspend */
-		if (has_wake_lock(WAKE_LOCK_SUSPEND) ||
-		    has_wake_lock(WAKE_LOCK_IDLE))
-			break;
-#endif /*CONFIG_HAS_WAKELOCK */
 		if (suspend->enter) {
 			pr_info("--%s:suspend->enter--\n", __func__);
 
