@@ -47,9 +47,6 @@
 #ifdef CONFIG_FRAMEBUFFER_FPS
 #include <linux/fb_fps.h>
 #endif
-#ifdef CONFIG_HAS_EARLYSUSPEND
-#include <linux/earlysuspend.h>
-#endif
 #include <linux/clk.h>
 #include <plat/pi_mgr.h>
 #include <linux/broadcom/mobcom_types.h>
@@ -120,12 +117,8 @@ struct kona_fb {
 	DISPDRV_HANDLE_T display_hdl;
 	struct pi_mgr_dfs_node dfs_node;
 	int g_stop_drawing;
+	bool blanked;
 	struct proc_dir_entry *proc_entry;
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	struct early_suspend early_suspend_level1;
-	struct early_suspend early_suspend_level2;
-	struct early_suspend early_suspend_level3;
-#endif
 	void *buff0;
 	void *buff1;
 	atomic_t force_update;
@@ -902,141 +895,62 @@ static int kona_fb_ioctl(struct fb_info *info, unsigned int cmd,
 	return ret;
 }
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-static void kona_fb_early_suspend(struct early_suspend *h)
+static void kona_fb_screen_off(struct kona_fb *fb)
 {
-	struct kona_fb *fb;
-
-	konafb_debug("BRCM fb early suspend with level = %d\n", h->level);
-
-	switch (h->level) {
-
-	case EARLY_SUSPEND_LEVEL_BLANK_SCREEN:
-		/* Turn off the backlight */
-		fb = container_of(h, struct kona_fb, early_suspend_level1);
-		mutex_lock(&fb->update_sem);
-		/* In case of video mode, DSI commands can be sent out-of-sync
-		 * of buffers */
-		if (!fb->display_info->vmode) {
-			if (wait_for_completion_timeout(
-			&fb->prev_buf_done_sem,	msecs_to_jiffies(10000)) <= 0)
-				pr_err("%s:%d timed out waiting for completion",
-					__func__, __LINE__);
-			kona_clock_start(fb);
-			if (fb->display_ops->power_control(fb->display_hdl,
-					       CTRL_SCREEN_OFF))
-				konafb_error(
-				"Failed to blank this display device!\n");
-			kona_clock_stop(fb);
-			complete(&g_kona_fb->prev_buf_done_sem);
-		} else {
-			if (fb->display_ops->power_control(fb->display_hdl,
-					       CTRL_SCREEN_OFF))
-				konafb_error(
-				"Failed to blank this display device!\n");
-		}
-		mutex_unlock(&fb->update_sem);
-
-		break;
-
-	case EARLY_SUSPEND_LEVEL_STOP_DRAWING:
-		fb = container_of(h, struct kona_fb, early_suspend_level2);
-		mutex_lock(&fb->update_sem);
-		if (!fb->display_info->vmode)
-			if (wait_for_completion_timeout(
-			&fb->prev_buf_done_sem,	msecs_to_jiffies(10000)) <= 0)
-				pr_err("%s:%d timed out waiting for completion",
-					__func__, __LINE__);
-		fb->g_stop_drawing = 1;
-		if (!fb->display_info->vmode)
-			complete(&g_kona_fb->prev_buf_done_sem);
-		mutex_unlock(&fb->update_sem);
-		break;
-
-	case EARLY_SUSPEND_LEVEL_DISABLE_FB:
-		fb = container_of(h, struct kona_fb, early_suspend_level3);
-		/* screen goes to sleep mode */
-		mutex_lock(&fb->update_sem);
-		disable_display(fb);
-		mutex_unlock(&fb->update_sem);
-		/* Ok for MM going to shutdown state */
-		pi_mgr_qos_request_update(&g_mm_qos_node,
-					  PI_MGR_QOS_DEFAULT_VALUE);
-		break;
-
-	default:
-		konafb_error("Early suspend with the wrong level!\n");
-		break;
+	mutex_lock(&fb->update_sem);
+	/* In case of video mode, DSI commands can be sent out-of-sync
+	 * of buffers */
+	if (!fb->display_info->vmode) {
+		if (wait_for_completion_timeout(
+		&fb->prev_buf_done_sem,	msecs_to_jiffies(10000)) <= 0)
+			pr_err("%s:%d timed out waiting for completion",
+				__func__, __LINE__);
+		kona_clock_start(fb);
 	}
 
-#ifdef CONFIG_TOUCHSCREEN_PREVENT_SLEEP
-#if defined(CONFIG_TOUCHSCREEN_DOUBLETAP2WAKE)
-dt2w_scr_suspended = true;
-#endif
-#endif
+	if (fb->display_ops->power_control(fb->display_hdl, CTRL_SCREEN_OFF))
+		konafb_error("Failed to blank this display device!\n");
+	fb->g_stop_drawing = 1;
 
+	if (!fb->display_info->vmode) {
+		kona_clock_stop(fb);
+		complete(&fb->prev_buf_done_sem);
+	}
+
+	/* screen goes to sleep mode */
+	disable_display(fb);
+	mutex_unlock(&fb->update_sem);
+
+	/* Ok for MM going to shutdown state */
+	pi_mgr_qos_request_update(&g_mm_qos_node, PI_MGR_QOS_DEFAULT_VALUE);
+
+#if defined(CONFIG_TOUCHSCREEN_PREVENT_SLEEP) && \
+	defined(CONFIG_TOUCHSCREEN_DOUBLETAP2WAKE)
+	dt2w_scr_suspended = true;
+#endif
 }
 
-static void kona_fb_late_resume(struct early_suspend *h)
+static void kona_fb_screen_on(struct kona_fb *fb)
 {
-	struct kona_fb *fb;
-	int framesize;
+	int framesize = fb->display_info->width * fb->display_info->height *
+	    fb->display_info->Bpp * 2;
 
-	konafb_debug("BRCM fb late resume with level = %d\n", h->level);
+	/* Ok for MM going to retention but not shutdown state */
+	pi_mgr_qos_request_update(&g_mm_qos_node, 10);
 
-	switch (h->level) {
+	/* screen comes out of sleep */
+	if (enable_display(fb))
+		konafb_error("Failed to enable this display device\n");
 
-	case EARLY_SUSPEND_LEVEL_BLANK_SCREEN:
-		/* Turn on the backlight */
-		fb = container_of(h, struct kona_fb, early_suspend_level1);
-		if (!fb->display_info->vmode) {
-			kona_clock_start(fb);
-
-			if (fb->display_ops->
-			    power_control(fb->display_hdl, CTRL_SCREEN_ON))
-				konafb_error
-				("Failed to unblank this display device!\n");
-
-			kona_clock_stop(fb);
-		} else {
-			if (fb->display_ops->
-			    power_control(fb->display_hdl, CTRL_SCREEN_ON))
-				konafb_error
-				("Failed to unblank this display device!\n");
-		}
-#ifdef CONFIG_FB_BRCM_CP_CRASH_DUMP_IMAGE_SUPPORT
-		if (atomic_read(&g_kona_fb->force_update))
-			kona_display_crash_image(CP_CRASH_DUMP_START);
-#endif
-		break;
-
-	case EARLY_SUSPEND_LEVEL_STOP_DRAWING:
-		fb = container_of(h, struct kona_fb, early_suspend_level2);
-		mutex_lock(&fb->update_sem);
-		fb->g_stop_drawing = 0;
-		mutex_unlock(&fb->update_sem);
-		break;
-
-	case EARLY_SUSPEND_LEVEL_DISABLE_FB:
-		fb = container_of(h, struct kona_fb, early_suspend_level3);
-		/* Ok for MM going to retention but not shutdown state */
-		pi_mgr_qos_request_update(&g_mm_qos_node, 10);
-		/* screen comes out of sleep */
-		if (enable_display(fb))
-			konafb_error("Failed to enable this display device\n");
-
-		framesize = fb->display_info->width * fb->display_info->height *
-		    fb->display_info->Bpp * 2;
-		memset(fb->fb.screen_base, 0, framesize);
-		if (!fb->display_info->vmode) {
-			if (wait_for_completion_timeout(
-			&fb->prev_buf_done_sem,	msecs_to_jiffies(10000)) <= 0)
-				pr_err("%s:%d timed out waiting for completion",
-					__func__, __LINE__);
-
-			kona_clock_start(fb);
-		}
-		if(lcd_exist) {
+	memset(fb->fb.screen_base, 0, framesize);
+	if (!fb->display_info->vmode) {
+		if (wait_for_completion_timeout(
+		&fb->prev_buf_done_sem,	msecs_to_jiffies(10000)) <= 0)
+			pr_err("%s:%d timed out waiting for completion",
+				__func__, __LINE__);
+		kona_clock_start(fb);
+	}
+	if (lcd_exist) {
 		fb->display_ops->update(fb->display_hdl,
 				fb->fb.var.yoffset ? fb->buff1 : fb->buff0,
 				NULL,
@@ -1048,22 +962,44 @@ static void kona_fb_late_resume(struct early_suspend *h)
 				pr_err("%s:%d timed out waiting for completion",
 					__func__, __LINE__);
 		}
-		}
-		break;
-
-	default:
-		konafb_error("Early suspend with the wrong level!\n");
-		break;
 	}
 
-#ifdef CONFIG_TOUCHSCREEN_PREVENT_SLEEP
-#if defined(CONFIG_TOUCHSCREEN_DOUBLETAP2WAKE)
-dt2w_scr_suspended = false;
-#endif
-#endif
+	mutex_lock(&fb->update_sem);
+	fb->g_stop_drawing = 0;
+	mutex_unlock(&fb->update_sem);
 
-}
+	if (!fb->display_info->vmode)
+		kona_clock_start(fb);
+	if (fb->display_ops->power_control(fb->display_hdl, CTRL_SCREEN_ON))
+		konafb_error("Failed to unblank this display device!\n");
+	if (!fb->display_info->vmode)
+		kona_clock_stop(fb);
+
+#ifdef CONFIG_FB_BRCM_CP_CRASH_DUMP_IMAGE_SUPPORT
+	if (atomic_read(&g_kona_fb->force_update))
+		kona_display_crash_image(CP_CRASH_DUMP_START);
 #endif
+#if defined(CONFIG_TOUCHSCREEN_PREVENT_SLEEP) && \
+	defined(CONFIG_TOUCHSCREEN_DOUBLETAP2WAKE)
+	dt2w_scr_suspended = false;
+#endif
+}
+
+/* Called with the locks of the console and of the framebuffer held */
+static int kona_fb_blank(int blank, struct fb_info *info)
+{
+	struct kona_fb *fb = container_of(info, struct kona_fb, fb);
+	bool off = blank != FB_BLANK_UNBLANK;
+
+	if (off != fb->blanked) {
+		if (off)
+			kona_fb_screen_off(fb);
+		else
+			kona_fb_screen_on(fb);
+		fb->blanked = off;
+	}
+	return 0;
+}
 
 void free_platform_data(struct device *dev)
 {
@@ -1480,6 +1416,7 @@ static struct fb_ops kona_fb_ops = {
 	.fb_set_par = kona_fb_set_par,
 	.fb_setcolreg = kona_fb_setcolreg,
 	.fb_pan_display = kona_fb_pan_display,
+	.fb_blank = kona_fb_blank,
 	.fb_fillrect = cfb_fillrect,
 	.fb_copyarea = cfb_copyarea,
 	.fb_imageblit = cfb_imageblit,
@@ -1848,22 +1785,6 @@ static int __ref kona_fb_probe(struct platform_device *pdev)
 	free_bootloader_fb();
 #endif
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	fb->early_suspend_level1.suspend = kona_fb_early_suspend;
-	fb->early_suspend_level1.resume = kona_fb_late_resume;
-	fb->early_suspend_level1.level = EARLY_SUSPEND_LEVEL_BLANK_SCREEN;
-	register_early_suspend(&fb->early_suspend_level1);
-
-	fb->early_suspend_level2.suspend = kona_fb_early_suspend;
-	fb->early_suspend_level2.resume = kona_fb_late_resume;
-	fb->early_suspend_level2.level = EARLY_SUSPEND_LEVEL_STOP_DRAWING;
-	register_early_suspend(&fb->early_suspend_level2);
-
-	fb->early_suspend_level3.suspend = kona_fb_early_suspend;
-	fb->early_suspend_level3.resume = kona_fb_late_resume;
-	fb->early_suspend_level3.level = EARLY_SUSPEND_LEVEL_DISABLE_FB;
-	register_early_suspend(&fb->early_suspend_level3);
-#endif
 
 	fb->proc_entry = create_proc_entry("fb_debug", 0666, NULL);
 
@@ -1970,11 +1891,6 @@ static int __devexit kona_fb_remove(struct platform_device *pdev)
 	struct kona_fb_platform_data *pdata = (struct kona_fb_platform_data *)
 						pdev->dev.platform_data;
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	unregister_early_suspend(&fb->early_suspend_level1);
-	unregister_early_suspend(&fb->early_suspend_level2);
-	unregister_early_suspend(&fb->early_suspend_level3);
-#endif
 
 #ifdef CONFIG_FRAMEBUFFER_FPS
 	fb_fps_unregister(fb->fps_info);
