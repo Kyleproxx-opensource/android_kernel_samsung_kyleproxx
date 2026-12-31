@@ -29,6 +29,11 @@ struct fib_rule_hdr {
 	__u32		flags;
 };
 
+struct fib_rule_uid_range {
+	__u32		start;
+	__u32		end;
+};
+
 enum {
 	FRA_UNSPEC,
 	FRA_DST,	/* destination address */
@@ -49,8 +54,11 @@ enum {
 	FRA_TABLE,	/* Extended table id */
 	FRA_FWMASK,	/* mask for netfilter mark */
 	FRA_OIFNAME,
-	FRA_UID_START,	/* UID range */
+	/* UID range up to Android 7. Newer kernels have FRA_PAD and FRA_L3MDEV here,
+	 * which Android doesn't use. */
+	FRA_UID_START,
 	FRA_UID_END,
+	FRA_UID_RANGE,	/* UID range as in newer kernels, for Android 8 */
 	__FRA_MAX
 };
 

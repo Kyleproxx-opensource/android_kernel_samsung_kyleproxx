@@ -13,15 +13,10 @@
 #include <linux/slab.h>
 #include <linux/list.h>
 #include <linux/module.h>
+#include <linux/uidgid.h>
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <net/fib_rules.h>
-
-#define INVALID_UID ((uid_t) -1)
-#define uid_valid(uid) ((uid) != -1)
-#define uid_lte(a, b) ((a) <= (b))
-#define uid_eq(a, b) ((a) == (b))
-#define uid_gte(a, b) ((a) >= (b))
 
 int fib_default_rule_add(struct fib_rules_ops *ops,
 			 u32 pref, u32 table, u32 flags)
@@ -193,6 +188,30 @@ static inline uid_t fib_nl_uid(struct nlattr *nla)
 static int nla_put_uid(struct sk_buff *skb, int idx, uid_t uid)
 {
 	return nla_put_u32(skb, idx, uid);
+}
+
+/* Both ways to give a UID range: one attribute, or one each for start and end */
+static void fib_nl_uid_range(struct nlattr **tb, uid_t *start, uid_t *end)
+{
+	*start = *end = INVALID_UID;
+	if (tb[FRA_UID_RANGE]) {
+		struct fib_rule_uid_range *range = nla_data(tb[FRA_UID_RANGE]);
+
+		*start = range->start;
+		*end = range->end;
+	} else {
+		if (tb[FRA_UID_START])
+			*start = fib_nl_uid(tb[FRA_UID_START]);
+		if (tb[FRA_UID_END])
+			*end = fib_nl_uid(tb[FRA_UID_END]);
+	}
+}
+
+static int nla_put_uid_range(struct sk_buff *skb, struct fib_rule *rule)
+{
+	struct fib_rule_uid_range range = { rule->uid_start, rule->uid_end };
+
+	return nla_put(skb, FRA_UID_RANGE, sizeof(range), &range);
 }
 
 static int fib_uid_range_match(struct flowi *fl, struct fib_rule *rule)
@@ -390,16 +409,12 @@ static int fib_nl_newrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 		goto errout_free;
 
 	/* UID start and end must either both be valid or both unspecified. */
-	rule->uid_start = rule->uid_end = INVALID_UID;
-	if (tb[FRA_UID_START] || tb[FRA_UID_END]) {
-		if (tb[FRA_UID_START] && tb[FRA_UID_END]) {
-			rule->uid_start = fib_nl_uid(tb[FRA_UID_START]);
-			rule->uid_end = fib_nl_uid(tb[FRA_UID_END]);
-		}
+	fib_nl_uid_range(tb, &rule->uid_start, &rule->uid_end);
+	if (tb[FRA_UID_START] || tb[FRA_UID_END] || tb[FRA_UID_RANGE]) {
 		if (!uid_valid(rule->uid_start) ||
 		    !uid_valid(rule->uid_end) ||
 		    !uid_lte(rule->uid_start, rule->uid_end))
-		goto errout_free;
+			goto errout_free;
 	}
 
 	err = ops->configure(rule, skb, frh, tb);
@@ -461,6 +476,7 @@ static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 	struct fib_rules_ops *ops = NULL;
 	struct fib_rule *rule, *tmp;
 	struct nlattr *tb[FRA_MAX+1];
+	uid_t uid_start, uid_end;
 	int err = -EINVAL;
 
 	if (nlh->nlmsg_len < nlmsg_msg_size(sizeof(*frh)))
@@ -479,6 +495,8 @@ static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 	err = validate_rulemsg(frh, tb, ops);
 	if (err < 0)
 		goto errout;
+
+	fib_nl_uid_range(tb, &uid_start, &uid_end);
 
 	list_for_each_entry(rule, &ops->rules_list, list) {
 		if (frh->action && (frh->action != rule->action))
@@ -508,12 +526,12 @@ static int fib_nl_delrule(struct sk_buff *skb, struct nlmsghdr* nlh, void *arg)
 		    (rule->mark_mask != nla_get_u32(tb[FRA_FWMASK])))
 			continue;
 
-		if (tb[FRA_UID_START] &&
-		    !uid_eq(rule->uid_start, fib_nl_uid(tb[FRA_UID_START])))
+		if ((tb[FRA_UID_START] || tb[FRA_UID_RANGE]) &&
+		    !uid_eq(rule->uid_start, uid_start))
 			continue;
 
-		if (tb[FRA_UID_END] &&
-		    !uid_eq(rule->uid_end, fib_nl_uid(tb[FRA_UID_END])))
+		if ((tb[FRA_UID_END] || tb[FRA_UID_RANGE]) &&
+		    !uid_eq(rule->uid_end, uid_end))
 			continue;
 
 		if (!ops->compare(rule, frh, tb))
@@ -572,7 +590,8 @@ static inline size_t fib_rule_nlmsg_size(struct fib_rules_ops *ops,
 			 + nla_total_size(4) /* FRA_FWMARK */
 			 + nla_total_size(4) /* FRA_FWMASK */
 			 + nla_total_size(4) /* FRA_UID_START */
-			 + nla_total_size(4); /* FRA_UID_END */
+			 + nla_total_size(4) /* FRA_UID_END */
+			 + nla_total_size(sizeof(struct fib_rule_uid_range));
 
 	if (ops->nlmsg_payload)
 		payload += ops->nlmsg_payload(rule);
@@ -635,6 +654,10 @@ static int fib_nl_fill_rule(struct sk_buff *skb, struct fib_rule *rule,
 
 	if (uid_valid(rule->uid_end))
 	     nla_put_uid(skb, FRA_UID_END, rule->uid_end);
+
+	if (uid_valid(rule->uid_start) && uid_valid(rule->uid_end) &&
+	    nla_put_uid_range(skb, rule))
+		goto nla_put_failure;
 
 	if (ops->fill(rule, skb, frh) < 0)
 		goto nla_put_failure;
