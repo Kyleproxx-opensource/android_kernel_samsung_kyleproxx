@@ -6906,6 +6906,10 @@ static struct genl_multicast_group nl80211_mlme_mcgrp = {
 };
 
 /* multicast groups */
+/* Android's Wi-Fi HAL doesn't start without it, no driver here uses it */
+static struct genl_multicast_group nl80211_vendor_mcgrp = {
+	.name = "vendor",
+};
 static struct genl_multicast_group nl80211_config_mcgrp = {
 	.name = "config",
 };
@@ -8115,6 +8119,10 @@ int nl80211_init(void)
 		goto err_out;
 
 	err = genl_register_mc_group(&nl80211_fam, &nl80211_mlme_mcgrp);
+	if (err)
+		goto err_out;
+
+	err = genl_register_mc_group(&nl80211_fam, &nl80211_vendor_mcgrp);
 	if (err)
 		goto err_out;
 
