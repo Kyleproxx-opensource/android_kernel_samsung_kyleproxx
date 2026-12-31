@@ -26,9 +26,6 @@
 #include <linux/workqueue.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
-#ifdef CONFIG_HAS_EARLYSUSPEND
-#include <linux/earlysuspend.h>
-#endif
 #include <linux/module.h>
 #include <linux/errno.h>
 #include <linux/wait.h>
@@ -75,9 +72,7 @@ struct nt35510_dsi_lcd {
 #ifdef ESD_OPERATION
 	unsigned int	esd_enable;
 	struct delayed_work	esd_work;
-#endif
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	struct early_suspend	earlysuspend;
+	struct notifier_block	fb_notif;
 #endif
 };
 
@@ -374,37 +369,32 @@ static void esd_work_func(struct work_struct *work)
 }
 #endif	/*ESD_OPERATION*/
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-static void nt35510_dsi_early_suspend(struct early_suspend *earlysuspend)
-{
-  struct nt35510_dsi_lcd *lcd = container_of(earlysuspend, struct nt35510_dsi_lcd, earlysuspend);
-
 #ifdef ESD_OPERATION
-#ifdef CONFIG_FB_BRCM_LCD_EXIST_CHECK
-	if (lcd_exist) 
-#endif
-	{
-	lcd->esd_enable = 0;
-	cancel_delayed_work_sync(&(lcd->esd_work));
-	dev_dbg(lcd->dev,"disable esd operation\n");
-	}
-#endif		  
-}
-
-static void nt35510_dsi_late_resume(struct early_suspend *earlysuspend)
+/* The panel answers only while it is on */
+static int nt35510_fb_notifier(struct notifier_block *nb, unsigned long event,
+			       void *data)
 {
-  struct nt35510_dsi_lcd *lcd = container_of(earlysuspend, struct nt35510_dsi_lcd, earlysuspend);
+	struct nt35510_dsi_lcd *lcd = container_of(nb, struct nt35510_dsi_lcd,
+						   fb_notif);
+	int unblank;
 
-#ifdef ESD_OPERATION
+	if (event != FB_EARLY_EVENT_BLANK && event != FB_EVENT_BLANK)
+		return 0;
 #ifdef CONFIG_FB_BRCM_LCD_EXIST_CHECK
-	if (lcd_exist) 
+	if (!lcd_exist)
+		return 0;
 #endif
-	{
-	lcd->esd_enable = 1;
-	schedule_delayed_work(&(lcd->esd_work), msecs_to_jiffies(DURATION_TIME));	
-	dev_dbg(lcd->dev, "enable esd operation : %d\n", lcd->esd_enable);
+
+	unblank = *(int *)((struct fb_event *)data)->data == FB_BLANK_UNBLANK;
+	if (event == FB_EARLY_EVENT_BLANK && !unblank) {
+		lcd->esd_enable = 0;
+		cancel_delayed_work_sync(&lcd->esd_work);
+	} else if (event == FB_EVENT_BLANK && unblank && !lcd->esd_enable) {
+		lcd->esd_enable = 1;
+		schedule_delayed_work(&lcd->esd_work,
+				      msecs_to_jiffies(DURATION_TIME));
 	}
-#endif	
+	return 0;
 }
 #endif
 
@@ -440,14 +430,10 @@ static int nt35510_panel_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&(lcd->esd_work), esd_work_func);
 	schedule_delayed_work(&(lcd->esd_work), msecs_to_jiffies(BOOT_WAIT_TIME));	
 	}
+	lcd->fb_notif.notifier_call = nt35510_fb_notifier;
+	fb_register_client(&lcd->fb_notif);
 #endif	
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	lcd->earlysuspend.level   = EARLY_SUSPEND_LEVEL_DISABLE_FB - 1;
-	lcd->earlysuspend.suspend = nt35510_dsi_early_suspend;
-	lcd->earlysuspend.resume  = nt35510_dsi_late_resume;
-	register_early_suspend(&lcd->earlysuspend);
-#endif	
 
 	return ret;
 }
@@ -461,12 +447,10 @@ static int nt35510_panel_remove(struct platform_device *pdev)
 	dev_dbg(lcd->dev, "%s function entered\n", __func__);
 	
 #ifdef ESD_OPERATION	
+	fb_unregister_client(&lcd->fb_notif);
 	cancel_delayed_work_sync(&(lcd->esd_work));	
 #endif
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-  unregister_early_suspend(&lcd->earlysuspend);
-#endif
 
 	kfree(lcd);	
 
