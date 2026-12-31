@@ -201,11 +201,14 @@ struct ist30xx_tags {
 	char	magic2[8];
 };
 
-#include <linux/earlysuspend.h>
+#include <linux/notifier.h>
+#include <linux/workqueue.h>
 struct ist30xx_data {
 	struct i2c_client *	client;
 	struct input_dev *	input_dev;
-	struct early_suspend	early_suspend;
+	struct notifier_block	fb_notif;
+	struct work_struct	resume_work;
+	bool			screen_off;
 	struct ist30xx_status	status;
 	struct ist30xx_fw	fw;
 	struct ist30xx_tags	tags;

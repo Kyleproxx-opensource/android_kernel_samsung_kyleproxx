@@ -20,6 +20,7 @@
 #include <linux/interrupt.h>
 #include <linux/i2c.h>
 #include <linux/delay.h>
+#include <linux/fb.h>
 #include <linux/slab.h>
 
 #include <linux/platform_device.h>
@@ -1780,13 +1781,10 @@ irq_end:
 }
 
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-#define ist30xx_suspend NULL
-#define ist30xx_resume  NULL
-static void ist30xx_early_suspend(struct early_suspend *h)
+static void ist30xx_screen_off(struct ist30xx_data *data)
 {
-	struct ist30xx_data *data = container_of(h, struct ist30xx_data,
-						 early_suspend);
+	cancel_work_sync(&data->resume_work);
+
 	sleep_status = 0;
 	mutex_lock(&ist30xx_mutex);
 	ist30xx_disable_irq(data);
@@ -1794,10 +1792,12 @@ static void ist30xx_early_suspend(struct early_suspend *h)
 	clear_input_data(data);
 	mutex_unlock(&ist30xx_mutex);
 }
-static void ist30xx_late_resume(struct early_suspend *h)
+
+/* Starting the controller takes a while, the screen doesn't wait for it */
+static void ist30xx_resume_work(struct work_struct *work)
 {
-	struct ist30xx_data *data = container_of(h, struct ist30xx_data,
-						 early_suspend);
+	struct ist30xx_data *data = container_of(work, struct ist30xx_data,
+						 resume_work);
 
 	mutex_lock(&ist30xx_mutex);
 	ist30xx_internal_resume(data);
@@ -1805,24 +1805,29 @@ static void ist30xx_late_resume(struct early_suspend *h)
 	ist30xx_enable_irq(data);
 	msleep(150);
 	mutex_unlock(&ist30xx_mutex);
-	sleep_status = 1;	
+	sleep_status = 1;
 }
-#else
-static int ist30xx_suspend(struct device *dev)
-{
-	struct i2c_client *client = to_i2c_client(dev);
-	struct ist30xx_data *data = i2c_get_clientdata(client);
 
-	return ist30xx_internal_suspend(data);
-}
-static int ist30xx_resume(struct device *dev)
+static int ist30xx_fb_notifier(struct notifier_block *nb, unsigned long event,
+			       void *evdata)
 {
-	struct i2c_client *client = to_i2c_client(dev);
-	struct ist30xx_data *data = i2c_get_clientdata(client);
+	struct ist30xx_data *data = container_of(nb, struct ist30xx_data,
+						 fb_notif);
+	bool off;
 
-	return ist30xx_internal_resume(data);
+	if (event != FB_EVENT_BLANK)
+		return 0;
+
+	off = *(int *)((struct fb_event *)evdata)->data != FB_BLANK_UNBLANK;
+	if (off != data->screen_off) {
+		data->screen_off = off;
+		if (off)
+			ist30xx_screen_off(data);
+		else
+			schedule_work(&data->resume_work);
+	}
+	return 0;
 }
-#endif // CONFIG_HAS_EARLYSUSPEND
 
 
 void ist30xx_set_ta_mode(bool charging)
@@ -2143,12 +2148,9 @@ static int __devinit ist30xx_probe(struct i2c_client *		client,
 	 }
 #endif	
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	data->early_suspend.level = EARLY_SUSPEND_LEVEL_BLANK_SCREEN + 1;
-	data->early_suspend.suspend = ist30xx_early_suspend;
-	data->early_suspend.resume = ist30xx_late_resume;
-	register_early_suspend(&data->early_suspend);
-#endif
+	INIT_WORK(&data->resume_work, ist30xx_resume_work);
+	data->fb_notif.notifier_call = ist30xx_fb_notifier;
+	fb_register_client(&data->fb_notif);
 
 	ts_data = data;
 
@@ -2356,9 +2358,8 @@ static int __devexit ist30xx_remove(struct i2c_client *client)
 {
 	struct ist30xx_data *data = i2c_get_clientdata(client);
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	unregister_early_suspend(&data->early_suspend);
-#endif
+	fb_unregister_client(&data->fb_notif);
+	cancel_work_sync(&data->resume_work);
 
 	free_irq(client->irq, data);
 	ist30xx_power_off();
@@ -2378,12 +2379,6 @@ static struct i2c_device_id ist30xx_idtable[] = {
 
 MODULE_DEVICE_TABLE(i2c, ist30xx_idtable);
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-static const struct dev_pm_ops ist30xx_pm_ops = {
-	.suspend	= ist30xx_suspend,
-	.resume		= ist30xx_resume,
-};
-#endif
 
 
 static struct i2c_driver ist30xx_i2c_driver = {
@@ -2393,9 +2388,6 @@ static struct i2c_driver ist30xx_i2c_driver = {
 	.driver		= {
 		.owner	= THIS_MODULE,
 		.name	= IST30XX_DEV_NAME,
-#ifdef CONFIG_HAS_EARLYSUSPEND
-		.pm	= &ist30xx_pm_ops,
-#endif
 	},
 };
 
