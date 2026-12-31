@@ -24,9 +24,6 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
-#ifdef CONFIG_HAS_EARLYSUSPEND
-#include <linux/earlysuspend.h>
-#endif
 #include <linux/platform_device.h>
 #include <linux/fb.h>
 #include <linux/backlight.h>
@@ -48,9 +45,6 @@
 struct touchkeypad_led_data {
 	struct platform_device *pdev;
 	unsigned int ctrl_pin;
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	struct early_suspend early_suspend_desc;
-#endif
 };
 
 static int current_intensity = 0;
@@ -142,17 +136,6 @@ static struct backlight_ops bcm_touchkey_led_ops = {
 };
 
 
-static void touchkeyled_suspend(struct early_suspend *h)
-{
-	KLDBG("[KEYLED] %s, %d\n", __func__, __LINE__ );
-}
-
-static void touchkeyled_resume(struct early_suspend *h)
-{
-	KLDBG("[KEYLED] %s, %d\n", __func__, __LINE__ );
-}
-
-
 static int touchkeyled_probe(struct platform_device *pdev)
 {
 	struct backlight_device *bl;
@@ -183,13 +166,6 @@ static int touchkeyled_probe(struct platform_device *pdev)
 		goto err_bl;
 	}
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	touchkeyled->pdev = pdev;
-	touchkeyled->early_suspend_desc.level = EARLY_SUSPEND_LEVEL_BLANK_SCREEN;
-	touchkeyled->early_suspend_desc.suspend = touchkeyled_suspend;
-	touchkeyled->early_suspend_desc.resume = touchkeyled_resume;
-	register_early_suspend(&touchkeyled->early_suspend_desc);
-#endif
 
 	    //touchkeyled_power_ctrl(TOUCHKEYLED_ON);
 	platform_set_drvdata(pdev, bl);
@@ -214,9 +190,6 @@ static int touchkeyled_remove(struct platform_device *pdev)
 	backlight_device_unregister(bl);
 
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
-	unregister_early_suspend(&touchkey->early_suspend_desc);
-#endif
 
 	kfree(touchkey);
 	return 0;
@@ -236,11 +209,6 @@ static struct platform_driver touchkeyled_driver = {
 	.probe		= touchkeyled_probe,
 	.remove		= touchkeyled_remove,
 	.shutdown      = touchkeyled_shutdown,
-#ifndef CONFIG_HAS_EARLYSUSPEND
-	.suspend        = touchkeyled_suspend,
-	.resume         = touchkeyled_resume,
-#endif
-
 };
 
 static int __init touchkeyled_init(void)
