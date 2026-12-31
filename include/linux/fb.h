@@ -541,6 +541,10 @@ struct fb_cursor_user {
 #define FB_EVENT_SET_CONSOLE_MAP        0x08
 /*      A hardware display blank change occurred */
 #define FB_EVENT_BLANK                  0x09
+/*	A hardware display blank early change occurred */
+#define FB_EARLY_EVENT_BLANK		0x10
+/*	A hardware display blank revert early change occurred */
+#define FB_R_EARLY_EVENT_BLANK		0x11
 /*      Private modelist is to be replaced */
 #define FB_EVENT_NEW_MODELIST           0x0A
 /*	The resolution of the passed in fb_info about to change and
