@@ -4175,6 +4175,7 @@ static int nl80211_send_bss(struct sk_buff *msg, struct netlink_callback *cb,
 	NLA_PUT_U32(msg, NL80211_BSS_FREQUENCY, res->channel->center_freq);
 	NLA_PUT_U32(msg, NL80211_BSS_SEEN_MS_AGO,
 		jiffies_to_msecs(jiffies - intbss->ts));
+	NLA_PUT_U64(msg, NL80211_BSS_LAST_SEEN_BOOTTIME, intbss->ts_boottime);
 
 	switch (rdev->wiphy.signal_type) {
 	case CFG80211_SIGNAL_TYPE_MBM:

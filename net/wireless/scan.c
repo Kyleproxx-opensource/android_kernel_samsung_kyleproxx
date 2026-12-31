@@ -4,6 +4,7 @@
  * Copyright 2008 Johannes Berg <johannes@sipsolutions.net>
  */
 #include <linux/kernel.h>
+#include <linux/hrtimer.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/netdevice.h>
@@ -616,6 +617,7 @@ cfg80211_bss_update(struct cfg80211_registered_device *dev,
 	}
 
 	res->ts = jiffies;
+	res->ts_boottime = ktime_to_ns(ktime_get_boottime());
 
 	spin_lock_bh(&dev->bss_lock);
 
@@ -627,6 +629,7 @@ cfg80211_bss_update(struct cfg80211_registered_device *dev,
 		found->pub.signal = res->pub.signal;
 		found->pub.capability = res->pub.capability;
 		found->ts = res->ts;
+		found->ts_boottime = res->ts_boottime;
 
 		/* Update IEs */
 		if (res->pub.proberesp_ies) {

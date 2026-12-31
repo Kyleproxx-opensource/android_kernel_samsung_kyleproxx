@@ -130,6 +130,7 @@ struct cfg80211_internal_bss {
 	struct list_head list;
 	struct rb_node rbn;
 	unsigned long ts;
+	u64 ts_boottime;
 	struct kref ref;
 	atomic_t hold;
 	bool beacon_ies_allocated;
